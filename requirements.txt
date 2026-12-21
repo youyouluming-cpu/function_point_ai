@@ -1,0 +1,9 @@
+fastapi==0.166.0
+uvicorn==0.56.0
+httpx==0.29.0
+langgraph==1.2.25
+python-multipart==0.0.34
+python-docx==1.2.0
+pypdf==7.2.0
+pymilvus==2.6.18
+pymilvus-model[hybrid]==0.3.4

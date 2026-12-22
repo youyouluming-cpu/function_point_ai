@@ -1,0 +1,176 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>需求分析</title>
+<style>
+body{max-width:1040px;margin:5vh auto;padding:0 5%;background:#f3f6fa;color:#17324b;font:16px/1.7 system-ui}
+form,article,section.panel{background:white;border:1px solid #dae4ec;border-radius:14px;padding:22px;margin:14px 0}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+label{display:grid;gap:4px}
+input,select,textarea,button{box-sizing:border-box;padding:9px;border:1px solid #ccdbe4;border-radius:7px;font:inherit;width:100%}
+textarea{min-height:70px;resize:vertical}
+button{background:#006960;color:white;border:0;cursor:pointer;width:auto;padding:10px 22px;justify-self:start}
+button:disabled{opacity:.6;cursor:default}
+button.danger{background:#b03a2e;padding:6px 14px;font-size:14px}
+a,summary,output{color:#006960;cursor:pointer}p{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#51677a}
+.history{cursor:pointer}.history.selected{border-color:#006960;box-shadow:0 0 0 1px #006960}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:10px}
+.point{border-left:4px solid #006960}
+.evidence p{background:#f5f8fa;border-radius:8px;padding:12px;margin:8px 0}
+[v-cloak]{display:none}</style><main id="app" v-cloak>
+<a href="/">← 平台首页</a>　<a href="/rules">规范知识库 ↗</a>　<a href="/search">规范检索 ↗</a><h1>需求分析</h1>
+<small>上传或粘贴需求文档，系统从当前生效规范中检索条文，调用大模型识别候选功能点并附上依据。PMO 演示模式。</small>
+<form @submit.prevent="submit">
+<label>项目名称<input name="project" v-model.trim="form.project" required maxlength="200" placeholder="例如：客户关系管理系统"></label>
+<label>需求名称<input name="title" v-model.trim="form.title" required maxlength="200" placeholder="例如：客户管理模块需求"></label>
+<label style="grid-column:1/-1">需求文本（与上传文档至少填一项）<textarea name="requirement" v-model="form.requirement" maxlength="30000" placeholder="粘贴需求内容…"></textarea></label>
+<label>需求文档（MD / TXT / DOCX / PDF，最大 10 MB）<input name="file" type="file" accept=".md,.txt,.docx,.pdf"></label>
+<button :disabled="busy">开始分析</button>
+<button type="button" :disabled="busy" @click="loadHistory" style="background:#51677a">刷新记录</button>
+</form>
+<output role="status">{{ notice }}</output>
+<h2>分析记录</h2>
+<small v-if="loaded && !rows.length">尚未分析需求</small>
+<article v-for="row in rows" :key="row.id" class="history" :class="{selected: current && current.id===row.id}" @click="open(row.id)">
+  <strong>{{ row.title }} · {{ row.project }}　{{ labels[row.status] }}</strong>
+  <small style="display:block">{{ row.created }} · {{ row.model }} · {{ row.totals.count }} 个功能点 · {{ row.totals.ufp }} UFP</small>
+  <p v-if="row.error">{{ row.error }}</p>
+</article>
+<section class="panel" v-if="current">
+  <h2>{{ current.title }} · {{ current.project }}</h2>
+  <small>状态：{{ labels[current.status] }} · 模型：{{ current.model }} · 文件：{{ current.filename || '无' }}</small>
+  <p v-if="current.rules.length">分析时生效规范：{{ current.rules.map(r => r.name + ' · ' + r.version).join('；') }}</p>
+  <p v-if="current.error">{{ current.error }}</p>
+  <small v-if="pending(current)">正在分析，请稍候…</small>
+  <template v-if="current.status==='ready'">
+    <p v-if="current.summary"><strong>分析说明：</strong>{{ current.summary }}</p>
+    <small v-if="current.questions.length" style="display:block">整体待确认问题：{{ current.questions.join('；') }}</small>
+    <details v-if="current.evidence.length" open><summary><strong>依据条文（{{ current.evidence.length }} 条）</strong></summary>
+      <div class="evidence">
+        <details v-for="e in current.evidence" :key="e.key">
+          <summary>[{{ e.key }}] {{ e.rule_name }} · {{ e.version }} · {{ e.source }} {{ e.number }}</summary>
+          <p>{{ e.text }}</p>
+        </details>
+      </div>
+    </details>
+    <h3>候选功能点（共 {{ liveCount }} 个，合计 {{ liveTotal }} UFP）</h3>
+    <small v-if="!current.points.length">未识别到有效功能点，请检查需求内容或规范条文。</small>
+    <article v-for="(p, idx) in current.points" :key="idx" class="point">
+      <div class="grid">
+        <label>名称<input v-model="p.name" maxlength="120"></label>
+        <label>类型<select v-model="p.type"><option v-for="t in types" :key="t" :value="t">{{ t }}</option></select></label>
+        <label>复杂度<select v-model="p.complexity"><option v-for="l in levels" :key="l" :value="l">{{ l }}</option></select></label>
+        <label>RET<input type="number" min="0" v-model.number="p.ret"></label>
+        <label>FTR<input type="number" min="0" v-model.number="p.ftr"></label>
+        <label>DET<input type="number" min="0" v-model.number="p.det"></label>
+        <label>UFP<input type="number" min="0" step="0.1" v-model.number="p.ufp"></label>
+      </div>
+      <label>功能说明<textarea v-model="p.description" maxlength="1000"></textarea></label>
+      <small style="display:block">依据条文：{{ p.evidence.length ? p.evidence.join('、') : '无' }} · 置信度：{{ p.confidence }} · 数据组：{{ (p.data_groups || []).join('、') || '无' }}</small>
+      <small v-if="p.questions && p.questions.length" style="display:block">待确认：{{ p.questions.join('；') }}</small>
+      <button class="danger" @click="removePoint(idx)">删除此功能点</button>
+    </article>
+    <p><strong>复核后合计：{{ liveCount }} 个功能点，{{ liveTotal }} UFP</strong></p>
+    <button :disabled="busy" @click="save">保存复核结果</button>
+  </template>
+</section>
+</main>
+<script src="/vendor/vue.global.prod.js"></script>
+<script>
+const labels = {queued:'排队中', retrieving:'检索规范条文', identifying:'大模型识别中', ready:'已完成', failed:'失败'}
+const headers = {'X-Role':'PMO'}
+const pending = row => ['queued','retrieving','identifying'].includes(row.status)
+Vue.createApp({
+  setup() {
+    const {ref, reactive, computed, onMounted} = Vue
+    const rows = ref([]), loaded = ref(false), busy = ref(false), notice = ref('')
+    const current = ref(null)
+    const form = reactive({project:'', title:'', requirement:''})
+    const types = ['ILF','EIF','EI','EO','EQ']
+    const levels = ['低','中','高']
+    const liveCount = computed(() => current.value ? current.value.points.length : 0)
+    const liveTotal = computed(() => current.value
+      ? Math.round(current.value.points.reduce((sum, p) => sum + (Number(p.ufp) || 0), 0) * 100) / 100 : 0)
+    let timer = null
+
+    async function loadHistory() {
+      try {
+        const res = await fetch('/api/analysis', {headers})
+        const data = await res.json()
+        if (!res.ok) throw Error(data.detail || '加载记录失败')
+        rows.value = data
+        loaded.value = true
+      } catch (err) { notice.value = err.message }
+    }
+
+    function wait(id) {
+      clearTimeout(timer)
+      timer = setTimeout(async () => {
+        try {
+          const res = await fetch('/api/analysis/'+id, {headers})
+          if (!res.ok) return
+          const data = await res.json()
+          if (current.value && current.value.id === id) {
+            current.value = data
+            if (pending(data)) wait(id)
+            else loadHistory()
+          }
+        } catch { wait(id) }
+      }, 1500)
+    }
+
+    async function open(id) {
+      clearTimeout(timer)
+      notice.value = '正在加载分析结果…'
+      try {
+        const res = await fetch('/api/analysis/'+id, {headers})
+        const data = await res.json()
+        if (!res.ok) throw Error(data.detail || '加载失败')
+        current.value = data
+        notice.value = pending(data) ? '正在分析，请稍候…' : ''
+        if (pending(data)) wait(id)
+      } catch (err) { notice.value = err.message }
+    }
+
+    async function submit(event) {
+      if (busy.value) return
+      busy.value = true
+      notice.value = '正在提交分析任务…'
+      try {
+        const res = await fetch('/api/analysis', {method:'POST', headers, body:new FormData(event.target)})
+        const data = await res.json()
+        if (!res.ok) throw Error(typeof data.detail === 'string' ? data.detail : '请检查表单内容')
+        notice.value = '任务已提交，正在检索规范并调用大模型分析…'
+        form.project = ''; form.title = ''; form.requirement = ''
+        event.target.reset()
+        await loadHistory()
+        await open(data.id)
+      } catch (err) { notice.value = err.message }
+      finally { busy.value = false }
+    }
+
+    async function save() {
+      if (!current.value || busy.value) return
+      busy.value = true
+      notice.value = '正在保存复核结果…'
+      try {
+        const res = await fetch('/api/analysis/'+current.value.id+'/points', {
+          method:'PUT',
+          headers:{...headers, 'Content-Type':'application/json'},
+          body:JSON.stringify({points: current.value.points})
+        })
+        const data = await res.json()
+        if (!res.ok) throw Error(typeof data.detail === 'string' ? data.detail : '保存失败')
+        current.value = data
+        notice.value = '复核结果已保存'
+        await loadHistory()
+      } catch (err) { notice.value = err.message }
+      finally { busy.value = false }
+    }
+
+    function removePoint(idx) { current.value.points.splice(idx, 1) }
+    onMounted(loadHistory)
+    return {rows, loaded, busy, notice, current, form, types, levels, labels, pending,
+      liveCount, liveTotal, loadHistory, open, submit, save, removePoint}
+  }
+}).mount('#app')
+</script></html>

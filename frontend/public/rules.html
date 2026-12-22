@@ -1,0 +1,109 @@
+﻿<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>规范知识库</title>
+<style>
+body{max-width:960px;margin:5vh auto;padding:0 5%;background:#f3f6fa;color:#17324b;font:16px/1.7 system-ui}
+form,article{background:white;border:1px solid #dae4ec;border-radius:14px;padding:22px;margin:14px 0}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+input,button{display:block;box-sizing:border-box;padding:10px;border:1px solid #ccdbe4;border-radius:7px;font:inherit;width:100%}
+button{background:#006960;color:white;cursor:pointer;align-self:end;width:auto}
+a,summary,output{color:#006960;cursor:pointer}p{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#51677a}
+[v-cloak]{display:none}</style><main id="app" v-cloak>
+<a href="/">← 平台首页</a>　<a href="/search">规范检索 ↗</a>　<a href="/analysis">需求分析 ↗</a><h1>规范知识库</h1>
+<small>PMO 演示模式 · 仅上传模拟公共规范，勿上传项目需求。支持 UTF-8 文本、Markdown、DOCX 和文本 PDF，最大 5 MB。</small>
+<form @submit.prevent="upload">
+<label>规范名称<input name="name" required maxlength="300"></label>
+<label>版本号<input name="version" required maxlength="60" placeholder="例如 v1.0"></label>
+<label>适用范围<input name="scope" required maxlength="300"></label>
+<label>生效日期<input name="effective" type="date" required></label>
+<label>规范文件<input name="file" type="file" accept=".md,.txt,.docx,.pdf" required></label>
+<button :disabled="busy">导入规范</button></form>
+<output role="status">{{ notice }}</output>
+<h2>版本记录</h2>
+<small v-if="loaded && !rows.length">尚未导入规范</small>
+<article v-for="row in rows" :key="row.id">
+  <strong>{{ row.name }} · {{ row.version }}　{{ labels[row.status] }}</strong>
+  <p>{{ row.scope }} / {{ row.effective }} / {{ row.filename }} / {{ row.total }} 个片段</p>
+  <p v-if="row.error">{{ row.error }}</p>
+  <details v-if="row.total && !pending(row)" @toggle="preview(row.id, $event)">
+    <summary>预览条款与出处</summary>
+    <template v-for="(chunk,i) in previews[row.id]" :key="i">
+      <small>{{ chunk.source }}　{{ chunk.number }}　{{ chunk.kind }}</small>
+      <p>{{ chunk.text }}</p>
+    </template>
+    <button v-if="row.status==='ready' && previews[row.id]" :disabled="busy"
+            @click="publish(row.id)">确认发布并停用旧版</button>
+  </details>
+</article>
+</main>
+<script src="/vendor/vue.global.prod.js"></script>
+<script>
+const labels={queued:'排队中',parsing:'解析中',indexing:'向量化与检索校验中',failed:'失败',ready:'待发布',active:'已生效',inactive:'已停用'}
+const headers={'X-Role':'PMO'}
+async function api(path='',options={}){
+ const res=await fetch('/api/rules'+path,{headers,...options}), data=await res.json()
+ if(!res.ok)throw Error(typeof data.detail==='string'?data.detail:'请检查表单内容')
+ return data
+}
+Vue.createApp({
+  setup() {
+    const {ref, reactive, onMounted} = Vue
+    const rows = ref([]), notice = ref(''), busy = ref(false), loaded = ref(false)
+    const previews = reactive({})
+    const watching = new Set()
+    const pending = row => ['queued','parsing','indexing'].includes(row.status)
+    let revision = 0
+
+    async function refresh() {
+      const request = ++revision
+      const data = await api()
+      if (request !== revision) return
+      rows.value = data
+      loaded.value = true
+      data.filter(pending).forEach(row => follow(row.id))
+    }
+
+    async function follow(id) {
+      if (watching.has(id)) return
+      watching.add(id)
+      try {
+        const res = await fetch('/api/rules/'+id+'/events', {headers})
+        if (!res.ok) throw Error()
+        let previous = ''
+        for await (const part of res.body.pipeThrough(new TextDecoderStream())) {
+          if (part !== previous) await refresh()
+          previous = part
+        }
+      } catch {
+        notice.value = '进度连接中断，请刷新查看结果'
+      } finally {
+        watching.delete(id)
+      }
+    }
+
+    async function preview(id, event) {
+      if (!event.target.open || previews[id]) return
+      try { previews[id] = (await api('/'+id)).chunks }
+      catch (err) { notice.value = err.message }
+    }
+
+    async function submit(path, body) {
+      if (busy.value) return
+      busy.value = true
+      notice.value = body ? '正在上传…' : '正在发布…'
+      try {
+        const result = await api(path, {method:'POST', body})
+        notice.value = !body ? '发布成功' : result.duplicate ?
+          '文件已存在，沿用已有版本' : '任务已提交，请在下方查看进度'
+        await refresh()
+      } catch (err) { notice.value = err.message }
+      finally { busy.value = false }
+    }
+
+    onMounted(() => refresh().catch(err => notice.value = err.message))
+    return {rows, notice, busy, loaded, previews, labels, pending, preview,
+      upload: event => submit('', new FormData(event.target)),
+      publish: id => submit('/'+id+'/publish')}
+  }
+}).mount('#app')
+</script></html>

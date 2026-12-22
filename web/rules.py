@@ -82,8 +82,10 @@ def events(uid: str):
 def publish(uid: str):
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("UPDATE rules SET status='inactive' WHERE status='active'")
-        if not db.execute("UPDATE rules SET status='active' WHERE id=? AND status='ready' AND effective<=?",
-                          (uid, date.today().isoformat())).rowcount:
+        target = db.execute("SELECT name FROM rules WHERE id=? AND status='ready' AND effective<=?",
+                            (uid, date.today().isoformat())).fetchone()
+        if not target:
             raise HTTPException(409, "仅可发布已到生效日的待发布版本")
+        db.execute("UPDATE rules SET status='inactive' WHERE status='active' AND name=?", (target["name"],))
+        db.execute("UPDATE rules SET status='active' WHERE id=?", (uid,))
     return {"status": "active"}

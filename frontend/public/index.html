@@ -1,0 +1,42 @@
+﻿<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智能功能点度量平台</title>
+<style>
+body{margin:0;background:#f2f6fa;color:#15304b;font:16px/1.6 "Microsoft YaHei",sans-serif}main{max-width:850px;margin:10vh auto;padding:24px}small{color:#086b63;letter-spacing:2px}h1{font-size:clamp(24px,5vw,40px);margin:12px 0}p{color:#51667b}section{background:white;border:1px solid #dce5ed;border-radius:16px;padding:12px 26px;margin:30px 0}div{display:flex;justify-content:space-between;padding:18px 0}div+div{border-top:1px solid #edf1f5}b{color:#66788c;font-weight:500}.ok{color:#087669}a{color:#095dac;margin-right:24px}
+</style><main id="app"><small>FP / 01　运行环境</small><h1>智能功能点度量平台</h1>
+<p>{{ notice }}</p>
+<section>
+  <div v-for="name in ['FastAPI 服务','SQLite 项目库']" :key="name">
+    {{ name }}<b :class="{ok: ready}">{{ status }}</b>
+  </div>
+  <div>Milvus 规则库<b>按需连接</b></div>
+  <div>大模型<b :class="{ok: llmReady}">{{ llmStatus }}</b></div>
+</section>
+<a href="/analysis">需求分析 ↗</a>
+<a href="/search">规范检索 ↗</a>
+<a href="/rules">规范知识库 ↗</a>
+<a href="http://127.0.0.1:8010/docs">接口文档 ↗</a>
+<a href="/api/health">健康检查 ↗</a>
+</main>
+<script src="/vendor/vue.global.prod.js"></script>
+<script>
+Vue.createApp({
+  data: () => ({ notice: '正在检查本地服务…', status: '待检查', ready: false, llmStatus: '未接入', llmReady: false }),
+  async mounted() {
+    try {
+      const response = await fetch('/api/health')
+      const data = await response.json()
+      if (!response.ok || data.status !== 'ok' || data.sqlite !== 'ready') throw Error()
+      this.ready = true
+      this.status = '正常'
+      if (data.llm === 'configured') {
+        this.llmReady = true
+        this.llmStatus = '已配置'
+      }
+      this.notice = '基础服务已就绪，可进入规范知识库、规范检索或需求分析。'
+    } catch {
+      this.status = '检查失败'
+      this.notice = '检查失败，请查看后端运行日志。'
+    }
+  }
+}).mount('#app')
+</script></html>

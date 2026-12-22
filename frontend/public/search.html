@@ -1,0 +1,71 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>规范检索</title>
+<style>
+body{max-width:960px;margin:5vh auto;padding:0 5%;background:#f3f6fa;color:#17324b;font:16px/1.7 system-ui}
+form,article{background:white;border:1px solid #dae4ec;border-radius:14px;padding:22px;margin:14px 0}
+form{display:grid;gap:14px}
+textarea,select,button{font:inherit;padding:10px;border:1px solid #ccdbe4;border-radius:7px;box-sizing:border-box}
+textarea{width:100%;min-height:84px;resize:vertical}
+.row{display:flex;gap:14px;align-items:end;flex-wrap:wrap}
+label{display:grid;gap:4px}
+select{min-width:90px}
+button{background:#006960;color:white;border:0;padding:10px 22px;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+a,output{color:#006960}p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0}small{color:#51677a}
+article strong{color:#006960}
+[v-cloak]{display:none}</style><main id="app" v-cloak>
+<a href="/">← 平台首页</a>　<a href="/rules">规范知识库 ↗</a>　<a href="/analysis">需求分析 ↗</a><h1>规范检索</h1>
+<small>输入一句需求或关键词，检索全部当前已生效规范中的条文，返回原文、编号与出处。PMO 演示模式。</small>
+<form @submit.prevent="search">
+<label>需求描述或关键词
+<textarea name="query" v-model="query" required maxlength="1000"
+  placeholder="例如：查询列表只返回用户有权限的数据" @keydown.enter.exact.prevent="search"></textarea></label>
+<button :disabled="busy">检索条文</button>
+</form>
+<output role="status">{{ notice }}</output>
+<small v-if="rules.length">当前生效规范：{{ rules.map(r => r.name + ' · ' + r.version).join('；') }}</small>
+<article v-if="hits.length">
+  <small>{{ ruleLabel(hits[0].task) }} · {{ hits[0].number }} · {{ hits[0].kind }} · 出处：{{ hits[0].source }}</small>
+  <p>{{ hits[0].text }}</p>
+</article>
+</main>
+<script src="/vendor/vue.global.prod.js"></script>
+<script>
+Vue.createApp({
+  setup() {
+    const { ref, computed } = Vue
+    const query = ref(''), busy = ref(false), notice = ref('')
+    const rules = ref([]), hits = ref([])
+    const ruleMap = computed(() => Object.fromEntries(rules.value.map(r => [r.id, r])))
+    const ruleLabel = id => { const r = ruleMap.value[id]; return r ? `${r.name} · ${r.version}` : '未知规范' }
+
+    async function search() {
+      const text = query.value.trim()
+      if (!text || busy.value) return
+      busy.value = true
+      notice.value = '正在检索当前生效规范…'
+      rules.value = []
+      hits.value = []
+      try {
+        const res = await fetch('/api/rules/search', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json', 'X-Role': 'PMO'},
+          body: JSON.stringify({query: text, limit: 1})
+        })
+        const data = await res.json()
+        if (!res.ok) throw Error(typeof data.detail === 'string' ? data.detail : '请检查检索内容')
+        rules.value = data.rules
+        hits.value = data.hits
+        notice.value = data.hits.length
+          ? `在 ${data.rules.length} 份生效规范中找到最相关条文`
+          : '未检索到相关条文，请尝试更换关键词'
+      } catch (err) {
+        notice.value = err instanceof TypeError ? '检索失败，请检查后端服务是否已启动' : err.message
+      } finally { busy.value = false }
+    }
+
+    return { query, busy, notice, rules, hits, ruleLabel, search }
+  }
+}).mount('#app')
+</script></html>

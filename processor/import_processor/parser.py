@@ -2,6 +2,8 @@
 from io import BytesIO
 from zipfile import ZipFile
 
+from config.settings import CHUNK_SIZE, CHUNK_OVERLAP, MAX_CHUNKS, CHAPTER_LIMIT, NUMBER_LIMIT
+
 
 def pages(ext, data):
     if ext == ".docx":
@@ -29,38 +31,50 @@ def pages(ext, data):
         yield "正文", data.decode("utf-8-sig")
 
 
-NUMBER = re.compile(r"^(第[一二三四五六七八九十百零\d]+条|[A-Za-z]+[-_.]?\d+(?:\.\d+)*|\d+(?:\.\d+)*)")
+NUMBER = re.compile(r"^(第[一二三四五六七八九十百零\d]+条|[A-Za-z]+[-_.]\d+(?:\.\d+)*|\d+(?:\.\d+)+)")
 TYPE = re.compile(r"(?<![A-Z])(EIF|ILF|EI|EO|EQ)(?![A-Z])")
 
 
+def is_heading(line):
+    title = line.lstrip("# ").strip()
+    return line.startswith("#") or bool(re.match(r"第.+?[章节]", title))
+
+
 def parse(ext, data):
+    if CHUNK_SIZE <= 0 or not 0 <= CHUNK_OVERLAP < CHUNK_SIZE:
+        raise ValueError("切片参数无效：需满足 0 <= CHUNK_OVERLAP < CHUNK_SIZE")
+    step = CHUNK_SIZE - CHUNK_OVERLAP
     chunks = []
     chapter = ""
     for page, body in pages(ext, data):
-        current = None
+        blocks = []
+        block = None
         for line in body.splitlines():
             line = line.strip()
             if not line:
                 continue
             title = line.lstrip("# ").strip()
+            if is_heading(line):
+                chapter = title[:CHAPTER_LIMIT]
+                block = None
+                continue
             number = NUMBER.match(title)
-            if line.startswith("#") or re.match(r"第.+?[章节]", title):
-                chapter = title[:300]
-                current = None
-                if not number:
-                    continue
-            if number:
-                current = None
-            for pos in range(0, len(line), 600):
-                part = line[pos:pos+600]
-                if current is None or len(current["text"]) + len(part) >= 600:
-                    current = dict(source=f"{page} {chapter}".strip(), number=number[0][:60] if number else "",
-                                   text="", kind="")
-                    chunks.append(current)
-                current["text"] = (current["text"] + "\n" + part).strip()
-                current["kind"] = ",".join(dict.fromkeys(TYPE.findall(chapter + " " + current["text"])))
-                if len(chunks) > 2000:
-                    raise ValueError("超过 2000 个片段，请拆分文件")
+            if number or block is None:
+                block = dict(source=f"{page} {chapter}".strip(),
+                             number=number.group(1)[:NUMBER_LIMIT] if number else "", lines=[])
+                blocks.append(block)
+            block["lines"].append(line)
+        for block in blocks:
+            text = "\n".join(block["lines"])
+            for start in range(0, len(text), step):
+                part = text[start:start+CHUNK_SIZE]
+                chunk = dict(source=block["source"], number=block["number"], text=part, kind="")
+                chunk["kind"] = ",".join(dict.fromkeys(TYPE.findall(block["source"] + " " + part)))
+                chunks.append(chunk)
+                if len(chunks) > MAX_CHUNKS:
+                    raise ValueError(f"超过 {MAX_CHUNKS} 个片段，请拆分文件")
+                if start + CHUNK_SIZE >= len(text):
+                    break
     if not chunks:
         raise ValueError("没有可识别的规范正文")
     return chunks

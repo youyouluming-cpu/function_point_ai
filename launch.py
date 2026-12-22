@@ -1,43 +1,60 @@
-"""Windows double-click entry point."""
-import json
+﻿"""Start missing services and keep ownership of only those children."""
 import os
-import threading
+import subprocess
+import sys
 import time
-from http.client import HTTPConnection
+from pathlib import Path
 
-URL = "http://127.0.0.1:8010/"
+import httpx
+
+ROOT = Path(__file__).resolve().parent
+HOME = "http://127.0.0.1:5173/"
+API = "http://127.0.0.1:8010/api/health"
 
 
-def ready():
-    connection = HTTPConnection("127.0.0.1", 8010, timeout=1)
+def ready(client, url):
     try:
-        connection.request("GET", "/api/health")
-        response = connection.getresponse()
-        return response.status == 200 and json.load(response).get("sqlite") == "ready"
-    except (OSError, ValueError, AttributeError):
+        response = client.get(url)
+        if response.status_code != 200:
+            return False
+        if url == HOME:
+            return "Vue.createApp" in response.text
+        return response.json().get("sqlite") == "ready"
+    except (httpx.HTTPError, ValueError, AttributeError):
         return False
+
+
+def main():
+    children = []
+    try:
+        with httpx.Client(timeout=1, trust_env=False) as client:
+            for url, script in [(API, "main.py"), (HOME, "frontend/server.py")]:
+                if not ready(client, url):
+                    children.append(subprocess.Popen([sys.executable, "-B", script], cwd=ROOT))
+            for _ in range(120):
+                if any(child.poll() is not None for child in children):
+                    raise SystemExit("Service exited. Check ports 8010 and 5173.")
+                if ready(client, HOME) and ready(client, HOME + "api/health"):
+                    break
+                time.sleep(0.25)
+            else:
+                raise SystemExit("Startup timed out.")
+        try:
+            os.startfile(HOME)
+        except (OSError, AttributeError):
+            print("Open manually:", HOME)
+        while children:
+            if any(child.poll() is not None for child in children):
+                raise SystemExit("Service stopped.")
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
     finally:
-        connection.close()
-
-
-def open_home():
-    for _ in range(120):
-        if ready():
-            try:
-                os.startfile(URL)
-            except OSError:
-                print("Open manually:", URL)
-            return
-        time.sleep(0.25)
-    print("Still waiting. Open manually when ready:", URL)
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+            child.wait()
 
 
 if __name__ == "__main__":
-    if ready():
-        open_home()
-    else:
-        import uvicorn
-        from main import app
-
-        threading.Thread(target=open_home, daemon=True).start()
-        uvicorn.run(app, host="127.0.0.1", port=8010)
+    main()

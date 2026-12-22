@@ -2,13 +2,23 @@
 import re
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 from config.settings import (BGE_PATH, MILVUS_URL, RULE_COLLECTION as COLLECTION,
                              SEARCH_POOL, SEARCH_DENSE_WEIGHT, SEARCH_SPARSE_WEIGHT, SEARCH_TITLE_WEIGHT)
 
 
-@lru_cache(maxsize=1)
+_model_lock = Lock()
+
+
 def get_model():
+    # lru_cache alone may run concurrent cold loads of this multi-GB model.
+    with _model_lock:
+        return _load_model()
+
+
+@lru_cache(maxsize=1)
+def _load_model():
     if not Path(BGE_PATH).is_dir():
         raise ValueError("找不到本地模型，请检查 BGE_M3_PATH")
     from pymilvus.model.hybrid import BGEM3EmbeddingFunction

@@ -1,0 +1,292 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>智能功能点度量平台 · 压测与优化评估</title><style>
+*{box-sizing:border-box}body{margin:0;color:#183248;background:#eef3f6;font:16px/1.85 "Microsoft YaHei",sans-serif}
+main{max-width:1040px;margin:30px auto;background:white;padding:5% 6%;border-top:7px solid #007669}
+h1{line-height:1.4;font-size:clamp(25px,3.3vw,34px);margin:0}
+h1+p{color:#617587;margin:10px 0 32px}
+h2{font-size:23px;color:#00665e;margin:40px 0 14px;border-bottom:1px solid #d7e0e5;padding:0 0 6px}
+strong{color:#005e58}a{color:#006c73;text-underline-offset:4px}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;border-bottom:1px solid #dde5ea}th{background:#18384e;color:white;text-align:left}
+tr:nth-child(even){background:#f2f7f8}main>table:first-of-type td:nth-child(3){color:#006459;font-weight:700}
+main>table:first-of-type+p{border-left:4px solid #cc8721;background:#fff6e6;padding:16px 20px}
+pre{padding:16px;background:#eef3f6;font:14px/1.7 Consolas,monospace;overflow:auto}
+li{margin-bottom:10px}p,li{overflow-wrap:anywhere}
+@media(max-width:740px){main{margin:0;padding:6%}table{display:block;overflow:auto;white-space:nowrap}}
+@media print{main{margin:0;padding:0}body{font-size:10pt;background:white}h2{break-after:avoid}tr,pre{break-inside:avoid}table{font-size:9pt}td,th{padding:4pt;color:#142c3e;background:#fff}pre{white-space:pre-wrap}a{text-decoration:none}}
+</style><main><h1>智能功能点度量平台 · 压力测试与优化评估报告</h1>
+<p>2026-12-22　｜　function_point_ai 0.1　｜　本机实测，单进程服务</p>
+<p><strong>结论</strong>　复核保存路径已修复，历史列表和规范检索有可测量的改善。在本次样本规模下，适合继续进行本地试用。若用于正式估算，应保留人工复核，并优先补齐计分校验。短时混合读测试不能证明生产容量或大模型并发能力。</p>
+<table>
+<thead>
+<tr>
+<th>本次主要指标</th>
+<th style="text-align:right">优化前</th>
+<th style="text-align:right">优化后</th>
+<th style="text-align:right">变化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>24 用户混合读取吞吐量</td>
+<td style="text-align:right">53.60 请求/秒</td>
+<td style="text-align:right">125.98 请求/秒</td>
+<td style="text-align:right">+135.0%</td>
+</tr>
+<tr>
+<td>24 用户整体 P95</td>
+<td style="text-align:right">960 ms</td>
+<td style="text-align:right">400 ms</td>
+<td style="text-align:right">−58.3%</td>
+</tr>
+<tr>
+<td>24 用户分析列表 P95</td>
+<td style="text-align:right">1,400 ms</td>
+<td style="text-align:right">450 ms</td>
+<td style="text-align:right">−67.9%</td>
+</tr>
+<tr>
+<td>经前端代理保存复核</td>
+<td style="text-align:right">HTTP 405</td>
+<td style="text-align:right">HTTP 200</td>
+<td style="text-align:right">校验返回 24 项、96 UFP</td>
+</tr>
+<tr>
+<td>真实检索首条命中</td>
+<td style="text-align:right">18/20</td>
+<td style="text-align:right">19/20</td>
+<td style="text-align:right">+5 个百分点</td>
+</tr>
+<tr>
+<td>真实检索前三条命中</td>
+<td style="text-align:right">19/20</td>
+<td style="text-align:right">20/20</td>
+<td style="text-align:right">+5 个百分点</td>
+</tr>
+</tbody>
+</table>
+<p><strong>最重要的业务风险</strong>　10 份模拟需求中，模型找回 30 个参考项中的 26 个。按模型自己提供的计数查表，26 项中有 12 项与详细计数表不一致。复核页现已实时标出差异，未自动覆盖模型或人工分值。</p>
+<h2>1　范围与依据</h2>
+<ul>
+<li>对象为当前工作区的智能功能点度量平台。基线取开始时的工作区快照，含已有未提交修改，不能直接用 Git 提交 e556dbf 代替。没有修改掌柜智库、课程虚拟环境或业务向量集合。</li>
+<li>依据课程《locust.md》和《尚硅谷人工智能之知识库的评估与优化》组织分档负载、参考答案和错例分析。业务口径参考 <a href="../../../docs/%E5%8A%9F%E8%83%BD%E7%82%B9%E6%99%BA%E8%83%BD%E5%88%9D%E8%AF%84%E4%B8%8E%E5%A4%8D%E6%A0%B8%E7%B3%BB%E7%BB%9F_PRD_v0.1.md">初评与复核 PRD</a> 和 <a href="../../../docs/%E6%99%BA%E8%83%BD%E5%8A%9F%E8%83%BD%E7%82%B9%E5%B9%B3%E5%8F%B0_%E6%A6%82%E8%A6%81%E8%AE%BE%E8%AE%A1_v0.1.md">概要设计</a>。PRD 示例中的 2 秒是示例业务要求，这里没有把它当作平台 SLA。</li>
+<li>环境为 Windows、AMD Ryzen 7 H 255、16 逻辑处理器、约 15.2 GiB 可用物理总量、Python 3.11.18、Locust 2.48.0、SQLite 3.54.1、CPU BGE-M3、Milvus 2.5.5。客户端和 Web 服务同机，模型实测设置 OMP_NUM_THREADS 默认值为 4。Milvus 初次连接超时，恢复后才开展真实检索。</li>
+<li>压测使用临时数据库与独立访问码。另对原库的只读备份执行迁移，核对 2 条规范的切片数和 2 条分析的汇总值，全部与详情一致。没有在原库上试写。三份项目 DOCX 成功提取 1,196、1,119、1,501 个字符，未将其作为标准答案。</li>
+</ul>
+<h2>2　页面代理与后端的混合读压测</h2>
+<p>通过随机本地端口启动前端代理和 FastAPI 后端，固定 160 条分析，每条 24 项、8 条证据，另有 60 份规范，每份 80 个切片。每 7 次请求包括分析历史和规范列表各 2 次，分析详情、健康检查、已完成任务的 SSE 各 1 次。零思考时间，每档预热 3 秒后清零统计，计时 15 秒并等待在途请求结束。RPS 以实际观测时长计算，分位值取 Locust 直方图；响应状态和关键业务字段均参与校验。</p>
+<table>
+<thead>
+<tr>
+<th style="text-align:right">用户数</th>
+<th style="text-align:right">请求数 前 → 后</th>
+<th style="text-align:right">RPS 前 → 后</th>
+<th style="text-align:right">P50 前 → 后</th>
+<th style="text-align:right">P95 前 → 后</th>
+<th style="text-align:right">P99 前 → 后</th>
+<th style="text-align:right">失败 前 → 后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">1</td>
+<td style="text-align:right">278 → 1,714</td>
+<td style="text-align:right">18.33 → 112.86</td>
+<td style="text-align:right">37 → 8 ms</td>
+<td style="text-align:right">150 → 17 ms</td>
+<td style="text-align:right">170 → 25 ms</td>
+<td style="text-align:right">0 → 0</td>
+</tr>
+<tr>
+<td style="text-align:right">8</td>
+<td style="text-align:right">469 → 2,493</td>
+<td style="text-align:right">30.55 → 165.43</td>
+<td style="text-align:right">220 → 49 ms</td>
+<td style="text-align:right">520 → 98 ms</td>
+<td style="text-align:right">630 → 130 ms</td>
+<td style="text-align:right">0 → 0</td>
+</tr>
+<tr>
+<td style="text-align:right">24</td>
+<td style="text-align:right">819 → 1,920</td>
+<td style="text-align:right">53.60 → 125.98</td>
+<td style="text-align:right">350 → 180 ms</td>
+<td style="text-align:right">960 → 400 ms</td>
+<td style="text-align:right">1,400 → 460 ms</td>
+<td style="text-align:right">0 → 0</td>
+</tr>
+</tbody>
+</table>
+<p><strong>读表建议</strong>　P95 表示约 95% 的请求在该时间内完成。优化后 8 用户吞吐量最高，增至 24 用户后吞吐下降约 24%，同时 P95 增至 400 ms，表明继续加压已出现排队。24 用户下，规范列表、分析详情、健康检查和终态事件的 P95 分别由 760、730、670、690 ms 降至 270、150、120、160 ms。分析列表仍是最慢端点。</p>
+<p><strong>波动与边界</strong>　主表采用同一轮连续执行的 <a href="benchmarks/baseline.csv">基线</a> 与 <a href="benchmarks/optimized.csv">终版</a>。早期探索轮的 24 用户基线为 64.70 RPS、730 ms，部分优化后为 123.29 RPS、420 ms，详见 <a href="benchmarks/exploratory_before.csv">探索基线</a> 和 <a href="benchmarks/exploratory_intermediate.csv">中间版本</a>。同机资源会波动，改善方向一致，具体倍数不宜外推。未做长稳、分布式压力、批量上传写入或长期 SSE 连接测试。复核写入单独验证，未计入读请求失败率。</p>
+<h2>3　知识检索与错例</h2>
+<p>对 <a href="../../../%E5%8A%9F%E8%83%BD%E7%82%B9%E7%9F%A5%E8%AF%86%E6%96%87%E4%BB%B6/01_%E5%8A%9F%E8%83%BD%E7%82%B9%E4%BB%8B%E7%BB%8D%E4%B8%8E%E5%88%86%E7%B1%BB.md">分类</a> 和 <a href="../../../%E5%8A%9F%E8%83%BD%E7%82%B9%E7%9F%A5%E8%AF%86%E6%96%87%E4%BB%B6/02_%E5%8A%9F%E8%83%BD%E7%82%B9%E8%AE%A1%E7%AE%97%E4%B8%8E%E6%A1%88%E4%BE%8B.md">计算</a> 两份教材预设 20 个问题，各指定一处参考章节。使用实际导入、发布、权限校验、BGE-M3 稠密与稀疏向量、Milvus 和项目排序逻辑。以 FastAPI TestClient 调用检索接口，包含服务端计算和 Milvus 网络往返，排除前端代理。每档 20 次请求，P95 按从小到大第 19 个观测值计算。</p>
+<table>
+<thead>
+<tr>
+<th>版本与并发</th>
+<th style="text-align:right">成功</th>
+<th style="text-align:right">首条 / 前三命中</th>
+<th style="text-align:right">吞吐量</th>
+<th style="text-align:right">中位耗时</th>
+<th style="text-align:right">P95</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>基线 · 1</td>
+<td style="text-align:right">20/20</td>
+<td style="text-align:right">18 / 19</td>
+<td style="text-align:right">0.86 次/秒</td>
+<td style="text-align:right">1,199 ms</td>
+<td style="text-align:right">1,206 ms</td>
+</tr>
+<tr>
+<td>终版 · 1</td>
+<td style="text-align:right">20/20</td>
+<td style="text-align:right">19 / 20</td>
+<td style="text-align:right">0.84 次/秒</td>
+<td style="text-align:right">1,200 ms</td>
+<td style="text-align:right">1,206 ms</td>
+</tr>
+<tr>
+<td>终版 · 2</td>
+<td style="text-align:right">20/20</td>
+<td style="text-align:right">19 / 20</td>
+<td style="text-align:right">1.61 次/秒</td>
+<td style="text-align:right">1,200 ms</td>
+<td style="text-align:right">1,397 ms</td>
+</tr>
+<tr>
+<td>终版 · 4</td>
+<td style="text-align:right">20/20</td>
+<td style="text-align:right">19 / 20</td>
+<td style="text-align:right">2.38 次/秒</td>
+<td style="text-align:right">1,404 ms</td>
+<td style="text-align:right">2,213 ms</td>
+</tr>
+</tbody>
+</table>
+<p>两份文件共 25 个切片。两轮从开始导入至完成发布耗时约 94.3 与 92.7 秒，包含模型冷启动。单请求延迟几乎持平。4 并发时 P95 超过 2 秒，交互检索应单独监控。重复并发档复用了同一批题，独立题数仍是 20。命中率只反映指定章节排名，未执行 RAGAS 裁判评分。</p>
+<ol>
+<li><strong>矩阵漏召回</strong>　原切片只保留“EI 外部输入”，缺少父标题“复杂度矩阵”。基线前三条缺失目标表。给纯表格开头的子章节补上父标题后，真实检索排名升至第 1。</li>
+<li><strong>避免引入新错例</strong>　离线对所有子标题补父标题时，“银行客户管理完整案例”被逐项复核挤到第 2。缩小改动范围后，明细表回到第 1。可查看 <a href="benchmarks/retrieval.csv">离线原始结果</a> 和 <a href="benchmarks/retrieval_all_headings.csv">全量补标题实验</a>。</li>
+<li><strong>仍有漏判</strong>　手机和网页展示相同查询是否重复计数，首条返回 DET 说明，正确的基本过程规则在第 2。页面只展示首条，仍可能误导复核人。建议展示可展开的第二、三条，并增加跨端、去重与同义改写的独立盲测。</li>
+</ol>
+<p>真实逐题记录见 <a href="benchmarks/search_before.csv">基线</a> 和 <a href="benchmarks/search_after.csv">终版</a>。这些题参与了调优，不能据此估计新文档的泛化准确率。</p>
+<h2>4　大模型初评</h2>
+<p>经授权向 DashScope 的 qwen-flash 发送 10 份模拟需求和检索出的课程条文，温度 0.1，共 10 次调用。每次走真实分析接口、后台检索、模型调用和 SQLite 保存。10 项任务均完成，串行总耗时 76.80 秒，平均 7.68 秒/份，最长 13.43 秒。计时从提交到后台完成，不含规范导入。未测试外部模型并发。</p>
+<p>按 <a href="../scripts/analysis_cases.json">预先编写的模拟需求和参考清单</a> 与 <a href="benchmarks/analysis.jsonl">模型返回并经平台规范化的结果</a> 逐项比较。用业务含义和功能类型做一对一匹配，重复项最多命中一次。以下评估基于本次编制的参考清单，未经过独立业务专家盲审。第 7 份仅含性能要求，正确返回空列表，其单份准确率与召回率均不适用。</p>
+<table>
+<thead>
+<tr>
+<th>需求</th>
+<th style="text-align:right">参考项</th>
+<th style="text-align:right">匹配项</th>
+<th style="text-align:right">矩阵提示数</th>
+<th>复核发现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>收款人管理</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">3</td>
+<td>同义查询合并正确，低复杂度 ILF 被计为 2</td>
+</tr>
+<tr>
+<td>会员登记</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+<td>漏会员档案 ILF</td>
+</tr>
+<tr>
+<td>网点查询</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">0</td>
+<td>网页与手机查询未重复</td>
+</tr>
+<tr>
+<td>销售汇总</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">1</td>
+<td>正确识别汇总输出和外部引用</td>
+</tr>
+<tr>
+<td>公告维护</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">0</td>
+<td>模型给出的 26 个字段缺少需求依据</td>
+</tr>
+<tr>
+<td>知识库入库</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">2</td>
+<td>漏文档上传入库 EI</td>
+</tr>
+<tr>
+<td>运行指标</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+<td>未把性能指标单独计点</td>
+</tr>
+<tr>
+<td>课程查看</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+<td>漏课程目录和教师档案两个 EIF</td>
+</tr>
+<tr>
+<td>设备登记</td>
+<td style="text-align:right">5</td>
+<td style="text-align:right">5</td>
+<td style="text-align:right">3</td>
+<td>数据台账和两个事务需要核对分值</td>
+</tr>
+<tr>
+<td>工单归档</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">1</td>
+<td>工单档案分值需核对</td>
+</tr>
+<tr>
+<td>合计</td>
+<td style="text-align:right">30</td>
+<td style="text-align:right">26</td>
+<td style="text-align:right">12</td>
+<td>漏 4 项，无多报或重复项</td>
+</tr>
+</tbody>
+</table>
+<p><strong>范围识别</strong>　微平均精确率为 26/26 = 100%，召回率为 26/30 = 86.7%，F1 为 92.9%。7/10 份的功能项与类型集合完全匹配。指标不评价字段数量、复杂度、描述细节或正确计分。所有 26 项均带可解析引用编号，未独立验证每条引用是否充分支持结论。未测人工修订数或复核耗时。</p>
+<p><strong>计分复核</strong>　复核页使用 <a href="../frontend/public/ufp.js">详细计数核对函数</a>，按 RET 或 FTR 与 DET 查表，再核对类型、复杂度和 UFP。用上述 26 项回放，12 项触发差异提示。收款人的原始结果是 23 UFP，名册 RET=1、DET=3 对应低复杂度 ILF，查表应为 7 UFP。PRD 的 29 FP 使用数据功能低复杂度、事务功能平均复杂度的简化假设，不能直接当作详细计数的标准总分。提示不会修改保存值；若项目使用其他口径，应按已确认的适用规范裁决。</p>
+<p><strong>处理建议</strong>　对每个“新增、上传”过程同时核对持久数据组和独立输入，对外部维护的每组数据分别检查 EIF。计数缺少字段清单时应人工确认。当前新增提示能发现算术与查表矛盾，无法识别所有漏项或凭空估算的字段。未额外调用模型做调优后对照。</p>
+<h2>5　改动、上线与复现</h2>
+<ul>
+<li><strong>可保存复核结果</strong>　前端代理补齐 PUT 及请求体转发。请求间复用 HTTP 连接池，每次独立构造请求并保留当前请求的鉴权头。原来同一 PUT 在后端为 200、经过代理为 405，修复后两条路径均为 200。</li>
+<li><strong>减少历史读取开销</strong>　分析保存时同步写入按类型汇总，规范导入和重建时同步写入切片数。列表只选择展示字段，直接返回 JSON。事件流首次查询仅读状态，后续轮询在线程中读库。</li>
+<li><strong>控制资源占用</strong>　防止并发冷启动重复装载同一 BGE-M3 模型。此锁只保护加载，不串行化所有查询。针对并发初始化的单元测试使用轻量替身。</li>
+<li><strong>应用变更</strong>　重新启动前后端后，新版后端会为旧库新增并回填 analyses.totals 和 rules.chunk_count。建议先备份数据库，避免同时运行新旧写入程序。表格标题优化适用于新解析的文件，已有向量需用原始文件重新切片才会生效。现有重建脚本先删除再写入，存在中断窗口，本次未对业务集合执行重建。</li>
+<li><strong>后续优先级</strong>　首先校验计分矩阵、依据与人工复核结果，再为历史页面增加分页。对真实工作负载补做 30 分钟混合读写与长连接测试，记录进程内存、队列长度和服务端分段时延。当前上传上限为 30,000 字，默认提示词只取前 12,000 字，长文存在遗漏风险。</li>
+</ul>
+<p>在项目根目录用课程虚拟环境运行下列命令。输出指定为新目录以保留报告原始记录。真实检索程序将在已配置的 Milvus 创建临时集合并在结束时清理。</p>
+<pre><code class="language-powershell">$py = '..\..\..\..\code\knowledge_base\.venv\Scripts\python.exe'
+$env:PYTHONUTF8 = '1'
+$env:FP_REAL_TEST = '0'
+&amp; $py -B -m unittest discover -s tests -v
+node tests/test_ufp.js
+&amp; $py -B scripts/benchmark.py data/retest/http.csv
+&amp; $py -B scripts/eval_retrieval.py ../../功能点知识文件 data/retest/offline.csv
+&amp; $py -B scripts/benchmark_search.py ../../功能点知识文件 data/retest/search.csv
+</code></pre>
+<p><strong>验证记录</strong>　Python 单元测试从 14 项通过增至 18 项通过，均另有 1 项默认真实集合测试跳过。真实 Milvus 使用单独的隔离脚本验证，三次临时集合均已确认清理。Node 测试覆盖五类功能、复杂度分段与无效输入。外部模型评估脚本 <a href="../scripts/eval_analysis.py">eval_analysis.py</a> 需显式传入新输出文件和 <code>--allow-paid</code> 才会发送数据和产生费用。</p>
+<p><a href="benchmarks/runtime.patch">运行时代码差异</a> 记录本轮受测服务相对起始工作区的变化。在独立源码副本中反向应用该补丁即可恢复受测基线。HTTP 和真实检索脚本均支持用 <code>--root</code> 指向该副本；真实检索基线另加 <code>--users 1</code>。压测工具依赖 Locust，未加入业务启动依赖。</p>
+</main></html>

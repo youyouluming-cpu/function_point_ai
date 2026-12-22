@@ -18,8 +18,9 @@ class RulesTest(unittest.TestCase):
             context = patch.multiple(module, DATA_DIR=Path(temp.name), DATABASE=Path(temp.name)/"test.db")
             context.start()
             self.addCleanup(context.stop)
-        self.client = TestClient(app, headers={"X-Role": "PMO"})
+        self.client = TestClient(app)
         self.client.__enter__()
+        self.client.headers["Authorization"] = "Bearer " + app.state.role_keys["PMO"]
         self.addCleanup(self.client.__exit__, None, None, None)
 
     def upload(self, version="1", body="# 查询\nEQ-01 查询列表\nEO-02 统计总额", day="2020-01-01", name="模拟规范"):
@@ -83,6 +84,17 @@ class RulesTest(unittest.TestCase):
         ], "hits": [hit]})
         self.assertEqual(search_rules.call_args.args, ([other, active], "查询列表", 2))
 
+        for uid, audience in [(active, "产品"), (other, "开发")]:
+            self.assertEqual(self.client.post(f"/api/rules/{uid}/audience",
+                                              data={"audience": audience}).status_code, 200)
+        for role, visible in [("产品", active), ("开发", other)]:
+            headers = {"Authorization": "Bearer " + app.state.role_keys[role], "X-Role": "PMO"}
+            result = self.client.post("/api/rules/search", json=body, headers=headers).json()
+            self.assertEqual([r["id"] for r in result["rules"]], [visible])
+            self.assertEqual(result["hits"], [hit] if visible == active else [])
+            self.assertEqual(search_rules.call_args.args[0], [visible])
+            self.assertEqual(self.client.get("/api/rules", headers=headers).status_code, 403)
+
         search_rules.return_value = []
         empty = self.client.post("/api/rules/search", json={"query": "无关内容"})
         self.assertEqual(empty.json()["hits"], [])
@@ -113,7 +125,7 @@ class RulesTest(unittest.TestCase):
         self.assertEqual([r["id"] for r in res.json()["rules"]], [other, newer])
 
     def test_role(self):
-        self.client.headers["X-Role"] = "user"
+        self.client.headers["Authorization"] = "Bearer invalid"
         self.assertEqual(self.upload().status_code, 403)
         self.assertEqual(self.client.post("/api/rules/1/publish").status_code, 403)
         self.assertEqual(self.client.post("/api/rules/search", json={"query": "查询"}).status_code, 403)

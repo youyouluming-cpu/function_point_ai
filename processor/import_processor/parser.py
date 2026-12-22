@@ -46,6 +46,8 @@ def parse(ext, data):
     step = CHUNK_SIZE - CHUNK_OVERLAP
     chunks = []
     chapter = ""
+    parent = ""
+    headings = {}
     for page, body in pages(ext, data):
         blocks = []
         block = None
@@ -56,11 +58,22 @@ def parse(ext, data):
             title = line.lstrip("# ").strip()
             if is_heading(line):
                 chapter = title[:CHAPTER_LIMIT]
+                level = len(line) - len(line.lstrip("#"))
+                headings = {depth: name for depth, name in headings.items() if depth < level}
+                parent = headings.get(level - 1, "") if level >= 3 else ""
+                if level:
+                    headings[level] = title[:CHAPTER_LIMIT]
                 block = None
                 continue
             number = NUMBER.match(title)
             if number or block is None:
-                block = dict(source=f"{page} {chapter}".strip(),
+                # A standalone table often contains only numbers. Include its
+                # parent section without diluting the title of prose chunks.
+                source = chapter
+                room = CHAPTER_LIMIT - len(chapter) - 3
+                if parent and room > 0 and line.startswith("|"):
+                    source = parent[:room] + " / " + chapter
+                block = dict(source=f"{page} {source}".strip(),
                              number=number.group(1)[:NUMBER_LIMIT] if number else "", lines=[])
                 blocks.append(block)
             block["lines"].append(line)

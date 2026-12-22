@@ -64,6 +64,7 @@ a,summary,output{color:#006960;cursor:pointer}p{white-space:pre-wrap;overflow-wr
         <label>DET<input type="number" min="0" v-model.number="p.det"></label>
         <label>UFP<input type="number" min="0" step="0.1" v-model.number="p.ufp"></label>
       </div>
+      <p v-if="checks[idx].message" style="color:#92400e" role="status">{{ checks[idx].message }}</p>
       <label>功能说明<textarea v-model="p.description" maxlength="1000"></textarea></label>
       <small style="display:block">依据条文：{{ p.evidence.length ? p.evidence.join('、') : '无' }} · 置信度：{{ p.confidence }} · 数据组：{{ (p.data_groups || []).join('、') || '无' }}</small>
       <small v-if="p.questions && p.questions.length" style="display:block">待确认：{{ p.questions.join('；') }}</small>
@@ -74,10 +75,12 @@ a,summary,output{color:#006960;cursor:pointer}p{white-space:pre-wrap;overflow-wr
   </template>
 </section>
 </main>
+<script src="/access.js"></script>
+<script src="/ufp.js"></script>
 <script src="/vendor/vue.global.prod.js"></script>
 <script>
 const labels = {queued:'排队中', retrieving:'检索规范条文', identifying:'大模型识别中', ready:'已完成', failed:'失败'}
-const headers = {'X-Role':'PMO'}
+const headers = accessHeaders
 const pending = row => ['queued','retrieving','identifying'].includes(row.status)
 Vue.createApp({
   setup() {
@@ -88,6 +91,7 @@ Vue.createApp({
     const types = ['ILF','EIF','EI','EO','EQ']
     const levels = ['低','中','高']
     const liveCount = computed(() => current.value ? current.value.points.length : 0)
+    const checks = computed(() => current.value ? current.value.points.map(checkUfp) : [])
     const liveTotal = computed(() => current.value
       ? Math.round(current.value.points.reduce((sum, p) => sum + (Number(p.ufp) || 0), 0) * 100) / 100 : 0)
     let timer = null
@@ -170,7 +174,7 @@ Vue.createApp({
     function removePoint(idx) { current.value.points.splice(idx, 1) }
     onMounted(loadHistory)
     return {rows, loaded, busy, notice, current, form, types, levels, labels, pending,
-      liveCount, liveTotal, loadHistory, open, submit, save, removePoint}
+      checks, liveCount, liveTotal, loadHistory, open, submit, save, removePoint}
   }
 }).mount('#app')
 </script></html>

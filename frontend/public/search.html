@@ -16,7 +16,7 @@ a,output{color:#006960}p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 
 article strong{color:#006960}
 [v-cloak]{display:none}</style><main id="app" v-cloak>
 <a href="/">← 平台首页</a>　<a href="/rules">规范知识库 ↗</a>　<a href="/analysis">需求分析 ↗</a><h1>规范检索</h1>
-<small>输入一句需求或关键词，检索全部当前已生效规范中的条文，返回原文、编号与出处。PMO 演示模式。</small>
+<small>输入一句需求或关键词，检索当前角色有权查看的生效规范中的条文，返回原文、编号与出处。</small>
 <form @submit.prevent="search">
 <label>需求描述或关键词
 <textarea name="query" v-model="query" required maxlength="1000"
@@ -30,6 +30,7 @@ article strong{color:#006960}
   <p>{{ hits[0].text }}</p>
 </article>
 </main>
+<script src="/access.js"></script>
 <script src="/vendor/vue.global.prod.js"></script>
 <script>
 Vue.createApp({
@@ -50,7 +51,7 @@ Vue.createApp({
       try {
         const res = await fetch('/api/rules/search', {
           method: 'POST',
-          headers: {'Content-Type': 'application/json', 'X-Role': 'PMO'},
+          headers: {'Content-Type': 'application/json', ...accessHeaders},
           body: JSON.stringify({query: text, limit: 1})
         })
         const data = await res.json()

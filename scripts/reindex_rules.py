@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from processor.import_processor.main_graph import database, worker
+from processor.import_processor.main_graph import database, ensure_chunk_count, worker
 from processor.import_processor.parser import is_heading, parse
 from utils.milvus_utils import replace_rules
 
@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--source-dir", help="从该目录按记录的文件名重新解析后再重建，用于应用新的切片参数")
     args = parser.parse_args()
     with database() as db:
+        ensure_chunk_count(db)
         rows = [dict(r) for r in db.execute(
             "SELECT id,name,version,status,filename,chunks FROM rules "
             "WHERE status IN ('ready','active','inactive') ORDER BY rowid")]
@@ -51,8 +52,8 @@ def main():
             try:
                 replace_rules(row, chunks)
                 with database() as db:
-                    db.execute("UPDATE rules SET chunks=?, error='' WHERE id=?",
-                               (json.dumps(chunks, ensure_ascii=False), row["id"]))
+                    db.execute("UPDATE rules SET chunks=?, chunk_count=?, error='' WHERE id=?",
+                               (json.dumps(chunks, ensure_ascii=False), len(chunks), row["id"]))
                 print("已重建:", row["name"], row["version"], len(chunks), "个片段")
             except Exception as exc:
                 failed += 1

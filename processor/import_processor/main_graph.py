@@ -18,20 +18,33 @@ def database():
         yield db
 
 
+def ensure_chunk_count(db):
+    if "chunk_count" not in {row["name"] for row in db.execute("PRAGMA table_info(rules)")}:
+        db.execute("ALTER TABLE rules ADD COLUMN chunk_count INTEGER")
+    db.execute("""UPDATE rules SET chunk_count=json_array_length(chunks)
+                  WHERE chunk_count IS NULL""")
+
+
 def initialize():
     with database() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS rules (
             id TEXT PRIMARY KEY, name TEXT, version TEXT, scope TEXT, effective TEXT,
             filename TEXT, digest TEXT, status TEXT, error TEXT DEFAULT '',
             chunks TEXT DEFAULT '[]', created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        if "audience" not in {row["name"] for row in db.execute("PRAGMA table_info(rules)")}:
+            db.execute("ALTER TABLE rules ADD COLUMN audience TEXT NOT NULL DEFAULT 'PMO'")
+        ensure_chunk_count(db)
         db.execute("""UPDATE rules SET status='failed', error='服务中断，请重新上传'
                       WHERE status IN ('queued','parsing','indexing')""")
 
 
 def update(uid, status, error="", chunks=None):
     with database() as db:
-        db.execute("UPDATE rules SET status=?,error=?,chunks=coalesce(?,chunks) WHERE id=?",
-                   (status, error, json.dumps(chunks, ensure_ascii=False) if chunks else None, uid))
+        if chunks is None:
+            db.execute("UPDATE rules SET status=?,error=? WHERE id=?", (status, error, uid))
+        else:
+            db.execute("UPDATE rules SET status=?,error=?,chunks=?,chunk_count=? WHERE id=?",
+                       (status, error, json.dumps(chunks, ensure_ascii=False), len(chunks), uid))
 
 
 def split(state):

@@ -10,7 +10,7 @@ button{background:#006960;color:white;cursor:pointer;align-self:end;width:auto}
 a,summary,output{color:#006960;cursor:pointer}p{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#51677a}
 [v-cloak]{display:none}</style><main id="app" v-cloak>
 <a href="/">← 平台首页</a>　<a href="/search">规范检索 ↗</a>　<a href="/analysis">需求分析 ↗</a><h1>规范知识库</h1>
-<small>PMO 演示模式 · 仅上传模拟公共规范，勿上传项目需求。支持 UTF-8 文本、Markdown、DOCX 和文本 PDF，最大 5 MB。</small>
+<small>仅限 PMO · 仅上传模拟公共规范，勿上传项目需求。支持 UTF-8 文本、Markdown、DOCX 和文本 PDF，最大 5 MB。</small>
 <form @submit.prevent="upload">
 <label>规范名称<input name="name" required maxlength="300"></label>
 <label>版本号<input name="version" required maxlength="60" placeholder="例如 v1.0"></label>
@@ -23,6 +23,11 @@ a,summary,output{color:#006960;cursor:pointer}p{white-space:pre-wrap;overflow-wr
 <small v-if="loaded && !rows.length">尚未导入规范</small>
 <article v-for="row in rows" :key="row.id">
   <strong>{{ row.name }} · {{ row.version }}　{{ labels[row.status] }}</strong>
+  <label>检索可见范围（PMO 始终可见）
+    <select :value="row.audience" :disabled="busy" @change="changeAudience(row, $event.target)">
+      <option value="PMO">仅 PMO</option><option>产品</option><option>开发</option><option>全员</option>
+    </select>
+  </label>
   <p>{{ row.scope }} / {{ row.effective }} / {{ row.filename }} / {{ row.total }} 个片段</p>
   <p v-if="row.error">{{ row.error }}</p>
   <details v-if="row.total && !pending(row)" @toggle="preview(row.id, $event)">
@@ -36,10 +41,11 @@ a,summary,output{color:#006960;cursor:pointer}p{white-space:pre-wrap;overflow-wr
   </details>
 </article>
 </main>
+<script src="/access.js"></script>
 <script src="/vendor/vue.global.prod.js"></script>
 <script>
 const labels={queued:'排队中',parsing:'解析中',indexing:'向量化与检索校验中',failed:'失败',ready:'待发布',active:'已生效',inactive:'已停用'}
-const headers={'X-Role':'PMO'}
+const headers=accessHeaders
 async function api(path='',options={}){
  const res=await fetch('/api/rules'+path,{headers,...options}), data=await res.json()
  if(!res.ok)throw Error(typeof data.detail==='string'?data.detail:'请检查表单内容')
@@ -101,7 +107,20 @@ Vue.createApp({
     }
 
     onMounted(() => refresh().catch(err => notice.value = err.message))
-    return {rows, notice, busy, loaded, previews, labels, pending, preview,
+    async function changeAudience(row, select) {
+      busy.value = true
+      try {
+        const body = new FormData()
+        body.set('audience', select.value)
+        await api('/'+row.id+'/audience', {method:'POST', body})
+        row.audience = select.value
+        notice.value = '检索权限已更新'
+      } catch (err) {
+        select.value = row.audience
+        notice.value = err.message
+      } finally { busy.value = false }
+    }
+    return {changeAudience, rows, notice, busy, loaded, previews, labels, pending, preview,
       upload: event => submit('', new FormData(event.target)),
       publish: id => submit('/'+id+'/publish')}
   }

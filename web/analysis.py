@@ -3,7 +3,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from config import settings
@@ -55,8 +55,7 @@ def create_analysis(background: BackgroundTasks, project: str = Form(), title: s
 
 @router.get("")
 def history():
-    keys = ("id", "project", "title", "filename", "status", "error", "model", "created", "updated", "totals")
-    return [{key: item[key] for key in keys} for item in list_analyses()]
+    return JSONResponse(list_analyses())
 
 
 @router.get("/{uid}")
@@ -69,17 +68,21 @@ def detail(uid: str):
 
 @router.get("/{uid}/events")
 def events(uid: str):
-    detail(uid)
+    def read_status():
+        with database() as db:
+            row = db.execute("SELECT status FROM analyses WHERE id=?", (uid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "分析任务不存在")
+        return row[0]
 
-    async def stream():
+    async def stream(status):
         while True:
-            with database() as db:
-                status = db.execute("SELECT status FROM analyses WHERE id=?", (uid,)).fetchone()[0]
             yield f"data: {status}\n\n"
             if status not in PENDING:
                 return
             await asyncio.sleep(1)
-    return StreamingResponse(stream(), media_type="text/event-stream")
+            status = await asyncio.to_thread(read_status)
+    return StreamingResponse(stream(read_status()), media_type="text/event-stream")
 
 
 @router.put("/{uid}/points")

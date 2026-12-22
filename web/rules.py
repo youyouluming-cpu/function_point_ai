@@ -5,17 +5,30 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, Header, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
 from processor.import_processor.main_graph import database, run_import
 
 
-def pmo(x_role: str = Header("")):
-    if x_role != "PMO":
+from web.auth import current_role
+
+
+def pmo(role: str = Depends(current_role)):
+    if role != "PMO":
         raise HTTPException(403, "仅限 PMO")
 
 
 router = APIRouter(prefix="/api/rules", dependencies=[Depends(pmo)])
+
+
+@router.post("/{uid}/audience")
+def set_audience(uid: str, audience: str = Form()):
+    if audience not in ("PMO", "产品", "开发", "全员"):
+        raise HTTPException(422, "未知可见范围")
+    with database() as db:
+        if not db.execute("UPDATE rules SET audience=? WHERE id=?", (audience, uid)).rowcount:
+            raise HTTPException(404, "规范不存在")
+    return {"audience": audience}
 
 
 @router.post("", status_code=202)
@@ -50,8 +63,9 @@ def upload(background: BackgroundTasks, file: UploadFile, name: str = Form(),
 @router.get("")
 def history():
     with database() as db:
-        return [dict(r) for r in db.execute("""SELECT id,name,version,scope,effective,filename,status,error,
-            json_array_length(chunks) AS total FROM rules ORDER BY rowid DESC""")]
+        rows = [dict(r) for r in db.execute("""SELECT id,name,version,audience,scope,effective,filename,status,error,
+            coalesce(chunk_count,0) AS total FROM rules ORDER BY rowid DESC""")]
+    return JSONResponse(rows)
 
 
 @router.get("/{uid}")
@@ -60,22 +74,29 @@ def preview(uid: str):
         row = db.execute("SELECT * FROM rules WHERE id=?", (uid,)).fetchone()
         if not row:
             raise HTTPException(404, "任务不存在")
-        return dict(dict(row), chunks=json.loads(row["chunks"]))
+        result = dict(row)
+        result.pop("chunk_count")
+        result["chunks"] = json.loads(row["chunks"])
+        return result
 
 
 @router.get("/{uid}/events")
 def events(uid: str):
-    preview(uid)
+    def read_status():
+        with database() as db:
+            row = db.execute("SELECT status FROM rules WHERE id=?", (uid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "任务不存在")
+        return row[0]
 
-    async def stream():
+    async def stream(status):
         while True:
-            with database() as db:
-                status = db.execute("SELECT status FROM rules WHERE id=?", (uid,)).fetchone()[0]
             yield f"data: {status}\n\n"
             if status not in ("queued", "parsing", "indexing"):
                 return
             await asyncio.sleep(1)
-    return StreamingResponse(stream(), media_type="text/event-stream")
+            status = await asyncio.to_thread(read_status)
+    return StreamingResponse(stream(read_status()), media_type="text/event-stream")
 
 
 @router.post("/{uid}/publish")

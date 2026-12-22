@@ -32,6 +32,12 @@ def initialize_analysis():
             rules TEXT DEFAULT '[]', evidence TEXT DEFAULT '[]', points TEXT DEFAULT '[]',
             summary TEXT DEFAULT '', questions TEXT DEFAULT '[]',
             created TEXT DEFAULT CURRENT_TIMESTAMP, updated TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        if "totals" not in {row["name"] for row in db.execute("PRAGMA table_info(analyses)")}:
+            db.execute("ALTER TABLE analyses ADD COLUMN totals TEXT")
+        # Backfill legacy rows without reading full requirements or evidence.
+        for row in db.execute("SELECT id,points FROM analyses WHERE totals IS NULL"):
+            totals = summarize(_decode_list(row["points"]))
+            db.execute("UPDATE analyses SET totals=? WHERE id=?", (_jsonify(totals), row["id"]))
         db.execute("""UPDATE analyses SET status='failed', error='服务中断，请重新提交分析'
                       WHERE status IN ('queued','retrieving','identifying')""")
 
@@ -46,6 +52,8 @@ def update(uid, status, **fields):
         raise KeyError(f"未知字段: {sorted(unknown)}")
     assignments = ["status=?", "updated=CURRENT_TIMESTAMP"]
     values = [status]
+    if "points" in fields:
+        fields["totals"] = summarize(fields["points"])
     for key, value in fields.items():
         assignments.append(f"{key}=?")
         values.append(_jsonify(value))
@@ -54,13 +62,17 @@ def update(uid, status, **fields):
         db.execute(f"UPDATE analyses SET {', '.join(assignments)} WHERE id=?", values)
 
 
+def _decode_list(value):
+    try:
+        return json.loads(value or "null") or []
+    except ValueError:
+        return []
+
+
 def _decode(row):
     data = dict(row)
     for key in ("rules", "evidence", "points", "questions"):
-        try:
-            data[key] = json.loads(data.get(key) or "null") or []
-        except ValueError:
-            data[key] = []
+        data[key] = _decode_list(data.get(key))
     data["summary"] = data.get("summary") or ""
     data["totals"] = summarize(data["points"])
     return data
@@ -85,8 +97,10 @@ def get_analysis(uid):
 
 def list_analyses():
     with database() as db:
-        rows = db.execute("SELECT * FROM analyses ORDER BY rowid DESC").fetchall()
-    return [_decode(row) for row in rows]
+        rows = db.execute("""SELECT id,project,title,filename,status,error,model,created,updated,totals
+                             FROM analyses ORDER BY rowid DESC""").fetchall()
+    return [dict(row, totals=json.loads(row["totals"]) if row["totals"] else summarize([]))
+            for row in rows]
 
 
 def _active_rules():

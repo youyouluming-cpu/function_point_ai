@@ -18,8 +18,9 @@ class AnalysisTest(unittest.TestCase):
             context = patch.multiple(module, DATA_DIR=Path(temp.name), DATABASE=Path(temp.name) / "test.db")
             context.start()
             self.addCleanup(context.stop)
-        self.client = TestClient(app, headers={"X-Role": "PMO"})
+        self.client = TestClient(app)
         self.client.__enter__()
+        self.client.headers["Authorization"] = "Bearer " + app.state.role_keys["PMO"]
         self.addCleanup(self.client.__exit__, None, None, None)
 
     def payload(self, **extra):
@@ -120,7 +121,7 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(res.status_code, 415)
         self.assertEqual(self.client.get("/api/analysis/missing").status_code, 404)
         self.assertEqual(self.client.put("/api/analysis/missing/points", json={"points": []}).status_code, 404)
-        self.client.headers["X-Role"] = "user"
+        self.client.headers["Authorization"] = "Bearer invalid"
         self.assertEqual(self.client.post("/api/analysis", data=self.payload()).status_code, 403)
         self.assertEqual(self.client.get("/api/analysis").status_code, 403)
 

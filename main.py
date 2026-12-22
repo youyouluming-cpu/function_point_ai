@@ -7,6 +7,7 @@ from config import settings
 from config.settings import DATA_DIR, DATABASE
 from processor.analysis_processor.analyzer import initialize_analysis
 from processor.import_processor.main_graph import initialize
+from web.auth import load_keys
 from web.analysis import router as analysis_router
 from web.rules import router
 from web.search import router as search_router
@@ -21,6 +22,7 @@ async def lifespan(app):
             name TEXT NOT NULL, boundary TEXT NOT NULL,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         )""")
+    app.state.role_keys = load_keys(DATA_DIR)
     initialize()
     initialize_analysis()
     yield

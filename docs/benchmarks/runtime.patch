@@ -1,0 +1,324 @@
+--- a/frontend/server.py
++++ b/frontend/server.py
+@@ -1,4 +1,5 @@
+ ﻿from pathlib import Path
++from contextlib import asynccontextmanager
+ import httpx
+ import uvicorn
+ from fastapi import FastAPI, Request
+@@ -7,7 +8,16 @@
+ 
+ PUBLIC = Path(__file__).parent / "public"
+ API = "http://127.0.0.1:8010"
+-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
++
++
++@asynccontextmanager
++async def lifespan(app):
++    async with httpx.AsyncClient(trust_env=False, timeout=180) as client:
++        app.state.upstream = client
++        yield
++
++
++app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+ 
+ 
+ @app.get("/search")
+@@ -25,19 +35,19 @@
+     return FileResponse(PUBLIC / "rules.html")
+ 
+ 
+-@app.api_route("/api/{path:path}", methods=["GET", "POST"])
++@app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT"])
+ async def proxy(request: Request, path: str):
+     headers = {k: v for k, v in request.headers.items()
+                if k in ("content-type", "content-length", "authorization")}
+-    client = httpx.AsyncClient(trust_env=False, timeout=180)
++    client = request.app.state.upstream
+     try:
+-        upstream = client.build_request(
++        # Do not forward cookies from previous users of the shared client.
++        upstream = httpx.Request(
+             request.method, API + str(request.url.path),
+             params=request.query_params, headers=headers,
+-            content=request.stream() if request.method == "POST" else None)
++            content=request.stream() if request.method in ("POST", "PUT") else None)
+         response = await client.send(upstream, stream=True)
+     except httpx.HTTPError:
+-        await client.aclose()
+         return JSONResponse({"detail": "后端服务不可用"}, status_code=502)
+ 
+     async def body():
+@@ -46,7 +56,6 @@
+                 yield chunk
+         finally:
+             await response.aclose()
+-            await client.aclose()
+ 
+     return StreamingResponse(body(), status_code=response.status_code,
+                              headers={"content-type": response.headers["content-type"]})
+--- a/processor/analysis_processor/analyzer.py
++++ b/processor/analysis_processor/analyzer.py
+@@ -32,6 +32,12 @@
+             rules TEXT DEFAULT '[]', evidence TEXT DEFAULT '[]', points TEXT DEFAULT '[]',
+             summary TEXT DEFAULT '', questions TEXT DEFAULT '[]',
+             created TEXT DEFAULT CURRENT_TIMESTAMP, updated TEXT DEFAULT CURRENT_TIMESTAMP)""")
++        if "totals" not in {row["name"] for row in db.execute("PRAGMA table_info(analyses)")}:
++            db.execute("ALTER TABLE analyses ADD COLUMN totals TEXT")
++        # Backfill legacy rows without reading full requirements or evidence.
++        for row in db.execute("SELECT id,points FROM analyses WHERE totals IS NULL"):
++            totals = summarize(_decode_list(row["points"]))
++            db.execute("UPDATE analyses SET totals=? WHERE id=?", (_jsonify(totals), row["id"]))
+         db.execute("""UPDATE analyses SET status='failed', error='服务中断，请重新提交分析'
+                       WHERE status IN ('queued','retrieving','identifying')""")
+ 
+@@ -46,6 +52,8 @@
+         raise KeyError(f"未知字段: {sorted(unknown)}")
+     assignments = ["status=?", "updated=CURRENT_TIMESTAMP"]
+     values = [status]
++    if "points" in fields:
++        fields["totals"] = summarize(fields["points"])
+     for key, value in fields.items():
+         assignments.append(f"{key}=?")
+         values.append(_jsonify(value))
+@@ -54,13 +62,17 @@
+         db.execute(f"UPDATE analyses SET {', '.join(assignments)} WHERE id=?", values)
+ 
+ 
++def _decode_list(value):
++    try:
++        return json.loads(value or "null") or []
++    except ValueError:
++        return []
++
++
+ def _decode(row):
+     data = dict(row)
+     for key in ("rules", "evidence", "points", "questions"):
+-        try:
+-            data[key] = json.loads(data.get(key) or "null") or []
+-        except ValueError:
+-            data[key] = []
++        data[key] = _decode_list(data.get(key))
+     data["summary"] = data.get("summary") or ""
+     data["totals"] = summarize(data["points"])
+     return data
+@@ -85,8 +97,10 @@
+ 
+ def list_analyses():
+     with database() as db:
+-        rows = db.execute("SELECT * FROM analyses ORDER BY rowid DESC").fetchall()
+-    return [_decode(row) for row in rows]
++        rows = db.execute("""SELECT id,project,title,filename,status,error,model,created,updated,totals
++                             FROM analyses ORDER BY rowid DESC""").fetchall()
++    return [dict(row, totals=json.loads(row["totals"]) if row["totals"] else summarize([]))
++            for row in rows]
+ 
+ 
+ def _active_rules():
+--- a/processor/import_processor/main_graph.py
++++ b/processor/import_processor/main_graph.py
+@@ -18,6 +18,13 @@
+         yield db
+ 
+ 
++def ensure_chunk_count(db):
++    if "chunk_count" not in {row["name"] for row in db.execute("PRAGMA table_info(rules)")}:
++        db.execute("ALTER TABLE rules ADD COLUMN chunk_count INTEGER")
++    db.execute("""UPDATE rules SET chunk_count=json_array_length(chunks)
++                  WHERE chunk_count IS NULL""")
++
++
+ def initialize():
+     with database() as db:
+         db.execute("""CREATE TABLE IF NOT EXISTS rules (
+@@ -26,14 +33,18 @@
+             chunks TEXT DEFAULT '[]', created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+         if "audience" not in {row["name"] for row in db.execute("PRAGMA table_info(rules)")}:
+             db.execute("ALTER TABLE rules ADD COLUMN audience TEXT NOT NULL DEFAULT 'PMO'")
++        ensure_chunk_count(db)
+         db.execute("""UPDATE rules SET status='failed', error='服务中断，请重新上传'
+                       WHERE status IN ('queued','parsing','indexing')""")
+ 
+ 
+ def update(uid, status, error="", chunks=None):
+     with database() as db:
+-        db.execute("UPDATE rules SET status=?,error=?,chunks=coalesce(?,chunks) WHERE id=?",
+-                   (status, error, json.dumps(chunks, ensure_ascii=False) if chunks else None, uid))
++        if chunks is None:
++            db.execute("UPDATE rules SET status=?,error=? WHERE id=?", (status, error, uid))
++        else:
++            db.execute("UPDATE rules SET status=?,error=?,chunks=?,chunk_count=? WHERE id=?",
++                       (status, error, json.dumps(chunks, ensure_ascii=False), len(chunks), uid))
+ 
+ 
+ def split(state):
+--- a/processor/import_processor/parser.py
++++ b/processor/import_processor/parser.py
+@@ -46,6 +46,8 @@
+     step = CHUNK_SIZE - CHUNK_OVERLAP
+     chunks = []
+     chapter = ""
++    parent = ""
++    headings = {}
+     for page, body in pages(ext, data):
+         blocks = []
+         block = None
+@@ -56,11 +58,22 @@
+             title = line.lstrip("# ").strip()
+             if is_heading(line):
+                 chapter = title[:CHAPTER_LIMIT]
++                level = len(line) - len(line.lstrip("#"))
++                headings = {depth: name for depth, name in headings.items() if depth < level}
++                parent = headings.get(level - 1, "") if level >= 3 else ""
++                if level:
++                    headings[level] = title[:CHAPTER_LIMIT]
+                 block = None
+                 continue
+             number = NUMBER.match(title)
+             if number or block is None:
+-                block = dict(source=f"{page} {chapter}".strip(),
++                # A standalone table often contains only numbers. Include its
++                # parent section without diluting the title of prose chunks.
++                source = chapter
++                room = CHAPTER_LIMIT - len(chapter) - 3
++                if parent and room > 0 and line.startswith("|"):
++                    source = parent[:room] + " / " + chapter
++                block = dict(source=f"{page} {source}".strip(),
+                              number=number.group(1)[:NUMBER_LIMIT] if number else "", lines=[])
+                 blocks.append(block)
+             block["lines"].append(line)
+--- a/utils/milvus_utils.py
++++ b/utils/milvus_utils.py
+@@ -2,13 +2,23 @@
+ import re
+ from functools import lru_cache
+ from pathlib import Path
++from threading import Lock
+ 
+ from config.settings import (BGE_PATH, MILVUS_URL, RULE_COLLECTION as COLLECTION,
+                              SEARCH_POOL, SEARCH_DENSE_WEIGHT, SEARCH_SPARSE_WEIGHT, SEARCH_TITLE_WEIGHT)
+ 
+ 
++_model_lock = Lock()
++
++
++def get_model():
++    # lru_cache alone may run concurrent cold loads of this multi-GB model.
++    with _model_lock:
++        return _load_model()
++
++
+ @lru_cache(maxsize=1)
+-def get_model():
++def _load_model():
+     if not Path(BGE_PATH).is_dir():
+         raise ValueError("找不到本地模型，请检查 BGE_M3_PATH")
+     from pymilvus.model.hybrid import BGEM3EmbeddingFunction
+--- a/web/analysis.py
++++ b/web/analysis.py
+@@ -3,7 +3,7 @@
+ from uuid import uuid4
+ 
+ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+-from fastapi.responses import StreamingResponse
++from fastapi.responses import JSONResponse, StreamingResponse
+ from pydantic import BaseModel, Field
+ 
+ from config import settings
+@@ -55,8 +55,7 @@
+ 
+ @router.get("")
+ def history():
+-    keys = ("id", "project", "title", "filename", "status", "error", "model", "created", "updated", "totals")
+-    return [{key: item[key] for key in keys} for item in list_analyses()]
++    return JSONResponse(list_analyses())
+ 
+ 
+ @router.get("/{uid}")
+@@ -69,17 +68,21 @@
+ 
+ @router.get("/{uid}/events")
+ def events(uid: str):
+-    detail(uid)
++    def read_status():
++        with database() as db:
++            row = db.execute("SELECT status FROM analyses WHERE id=?", (uid,)).fetchone()
++        if not row:
++            raise HTTPException(404, "分析任务不存在")
++        return row[0]
+ 
+-    async def stream():
++    async def stream(status):
+         while True:
+-            with database() as db:
+-                status = db.execute("SELECT status FROM analyses WHERE id=?", (uid,)).fetchone()[0]
+             yield f"data: {status}\n\n"
+             if status not in PENDING:
+                 return
+             await asyncio.sleep(1)
+-    return StreamingResponse(stream(), media_type="text/event-stream")
++            status = await asyncio.to_thread(read_status)
++    return StreamingResponse(stream(read_status()), media_type="text/event-stream")
+ 
+ 
+ @router.put("/{uid}/points")
+--- a/web/rules.py
++++ b/web/rules.py
+@@ -6,7 +6,7 @@
+ from uuid import uuid4
+ 
+ from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, UploadFile
+-from fastapi.responses import StreamingResponse
++from fastapi.responses import JSONResponse, StreamingResponse
+ from processor.import_processor.main_graph import database, run_import
+ 
+ 
+@@ -63,8 +63,9 @@
+ @router.get("")
+ def history():
+     with database() as db:
+-        return [dict(r) for r in db.execute("""SELECT id,name,version,audience,scope,effective,filename,status,error,
+-            json_array_length(chunks) AS total FROM rules ORDER BY rowid DESC""")]
++        rows = [dict(r) for r in db.execute("""SELECT id,name,version,audience,scope,effective,filename,status,error,
++            coalesce(chunk_count,0) AS total FROM rules ORDER BY rowid DESC""")]
++    return JSONResponse(rows)
+ 
+ 
+ @router.get("/{uid}")
+@@ -73,22 +74,29 @@
+         row = db.execute("SELECT * FROM rules WHERE id=?", (uid,)).fetchone()
+         if not row:
+             raise HTTPException(404, "任务不存在")
+-        return dict(dict(row), chunks=json.loads(row["chunks"]))
++        result = dict(row)
++        result.pop("chunk_count")
++        result["chunks"] = json.loads(row["chunks"])
++        return result
+ 
+ 
+ @router.get("/{uid}/events")
+ def events(uid: str):
+-    preview(uid)
++    def read_status():
++        with database() as db:
++            row = db.execute("SELECT status FROM rules WHERE id=?", (uid,)).fetchone()
++        if not row:
++            raise HTTPException(404, "任务不存在")
++        return row[0]
+ 
+-    async def stream():
++    async def stream(status):
+         while True:
+-            with database() as db:
+-                status = db.execute("SELECT status FROM rules WHERE id=?", (uid,)).fetchone()[0]
+             yield f"data: {status}\n\n"
+             if status not in ("queued", "parsing", "indexing"):
+                 return
+             await asyncio.sleep(1)
+-    return StreamingResponse(stream(), media_type="text/event-stream")
++            status = await asyncio.to_thread(read_status)
++    return StreamingResponse(stream(read_status()), media_type="text/event-stream")
+ 
+ 
+ @router.post("/{uid}/publish")
